@@ -61,6 +61,9 @@ internal sealed partial class TarHeader
         internal long? Size { get; set; }
         internal DateTime? LastModifiedTime { get; set; }
 
+        // Describes a single file, so Clone doesn't take it over from a global header.
+        internal PaxSparseMetadata? Sparse { get; set; }
+
         internal PaxMetadata Clone() =>
             new()
             {
@@ -366,7 +369,14 @@ internal sealed partial class TarHeader
             }
         }
 
+        if (entryType == EntryType.SparseFile && HasGnuMagic(buffer))
+        {
+            SparseMap = ReadGnuSparseMap(reader.BaseStream, buffer);
+        }
+
         pendingMetadata.ApplyTo(this, longName, longLink);
+        ReadPaxSparseMap(reader.BaseStream, pendingMetadata.Sparse);
+        ValidateSparseMap();
 
         if (entryType != EntryType.LongName && Name.Length == 0)
         {
@@ -571,6 +581,9 @@ internal sealed partial class TarHeader
             case "mode":
                 pendingMetadata.Mode = ParsePaxMode(value);
                 break;
+            default:
+                ApplyPaxSparseKeyValue(pendingMetadata, key, value);
+                break;
         }
     }
 
@@ -652,10 +665,7 @@ internal sealed partial class TarHeader
 
     private static long ReadSize(byte[] buffer)
     {
-        var size =
-            (buffer[124] & 0x80) != 0
-                ? ReadBase256Size(buffer)
-                : ReadAsciiInt64Base8(buffer, 124, 11);
+        var size = ReadNumber(buffer, 124);
 
         // Negative sizes can rewind seekable archives; oversized sizes overflow padding.
         // Validate here so ordinary entries and metadata use the same sync/async guard.
@@ -667,17 +677,23 @@ internal sealed partial class TarHeader
         return size;
     }
 
-    private static long ReadBase256Size(byte[] buffer)
+    private static long ReadNumber(byte[] buffer, int offset) =>
+        (buffer[offset] & 0x80) != 0
+            ? ReadBase256Number(buffer, offset)
+            : ReadAsciiInt64Base8(buffer, offset, 11);
+
+    private static long ReadBase256Number(byte[] buffer, int offset)
     {
         // Only the last eight bytes fit in a long. Do not silently truncate the
         // remaining value bits, including the sign bits of GNU negative sizes.
-        var leadingBits = (buffer[124] & 0x7F) | buffer[125] | buffer[126] | buffer[127];
+        var leadingBits =
+            (buffer[offset] & 0x7F) | buffer[offset + 1] | buffer[offset + 2] | buffer[offset + 3];
         if (leadingBits != 0)
         {
             throw new InvalidFormatException("TAR entry size does not fit in 64 bits.");
         }
 
-        return BinaryPrimitives.ReadInt64BigEndian(buffer.AsSpan(128, 8));
+        return BinaryPrimitives.ReadInt64BigEndian(buffer.AsSpan(offset + 4, 8));
     }
 
     private static byte[] ReadBlock(BinaryReader reader)

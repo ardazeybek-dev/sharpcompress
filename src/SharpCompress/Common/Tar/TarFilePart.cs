@@ -25,22 +25,17 @@ internal sealed class TarFilePart : FilePart
         if (_seekableStream != null)
         {
             _seekableStream.Position = Header.DataStartPosition ?? 0;
-            return new TarReadOnlySubStream(_seekableStream, Header.Size);
+            return ExpandSparseFile(new TarReadOnlySubStream(_seekableStream, Header.Size));
         }
-        return Header.PackedStream.NotNull();
+        return ExpandSparseFile(Header.PackedStream.NotNull());
     }
+
+    private Stream ExpandSparseFile(Stream data) =>
+        Header.SparseMap is { } map ? new TarSparseStream(data, map) : data;
 
     internal override ValueTask<Stream?> GetCompressedStreamAsync(
         CancellationToken cancellationToken = default
-    )
-    {
-        if (_seekableStream != null)
-        {
-            _seekableStream.Position = Header.DataStartPosition ?? 0;
-            return new ValueTask<Stream?>(new TarReadOnlySubStream(_seekableStream, Header.Size));
-        }
-        return new ValueTask<Stream?>(Header.PackedStream.NotNull());
-    }
+    ) => new(GetCompressedStream());
 
     internal override Stream? GetRawStream() => null;
 }

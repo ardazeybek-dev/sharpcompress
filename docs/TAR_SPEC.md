@@ -280,6 +280,7 @@ Tar header parsing is implemented in `TarHeader.Read` and `TarHeader.ReadAsync`.
 | PAX local extended header (`x`) | Yes (selected keys) |
 | PAX global extended header (`g`) | Yes (selected keys) |
 | USTAR prefix reconstruction | Yes |
+| Sparse files (GNU `S`, PAX `GNU.sparse.*` 0.0, 0.1 and 1.0) | Yes |
 | Binary size field parsing | Yes |
 | oldgnu uid/gid numeric quirk parsing | Yes |
 | POSIX and signed checksum validation | Yes |
@@ -324,6 +325,7 @@ Currently supported keys:
 - `uid`
 - `gid`
 - `mode`
+- `GNU.sparse.*`, see [Sparse Files](#sparse-files)
 
 Unknown PAX keys are ignored.
 
@@ -342,6 +344,17 @@ Supported keys match local PAX support:
 - `mode`
 
 Global metadata is overridden by local per-entry metadata when both are present.
+
+### Sparse Files
+
+`tar --sparse` leaves out the holes of a file and stores a map of the remaining parts. The map is in the header for the GNU format and for PAX versions 0.0 and 0.1, and in front of the file data for PAX version 1.0. Maps are capped at 1 MiB.
+
+- `Size` is the size of the file with its holes, `CompressedSize` the number of stored bytes.
+- `Key` is the real name instead of the `GNUSparseFile.0/name` placeholder of PAX headers.
+- The entry stream (`TarSparseStream`) returns zeros for the holes, so extracted files are complete but not sparse. Skipping an entry doesn't generate the zeros.
+- `TarArchive.SaveTo` writes the complete file as a regular entry.
+
+A map with overlapping or unordered parts, or with more data than the entry has, is invalid.
 
 ### Name Reconstruction
 
@@ -444,8 +457,7 @@ This section documents current implementation limits, not desired future behavio
 
 ### Read limitations or partial support
 
-- PAX support is limited to selected keys (`path`, `linkpath`, `size`, `mtime`, `uid`, `gid`, `mode`)
-- No semantic sparse file handling beyond recognizing the entry type enum value
+- PAX support is limited to selected keys (`path`, `linkpath`, `size`, `mtime`, `uid`, `gid`, `mode`, `GNU.sparse.*`)
 - No special device or FIFO object model beyond the raw entry type information available internally
 
 ### Archive behavior limitations
@@ -465,6 +477,7 @@ Representative coverage:
 | Archive open and rewrite | `TarArchiveTests.cs`, `TarArchiveAsyncTests.cs` |
 | Writer behavior | `TarWriterTests.cs`, `TarWriterAsyncTests.cs` |
 | Directory entry behavior | `TarWriterDirectoryTests.cs`, `TarArchiveDirectoryTests.cs` |
+| Sparse files | `TarSparseFileTests.cs` |
 | Long-name behavior | `TarArchiveTests.cs`, `TarReaderTests.cs` |
 | Corruption and broken stream handling | `TarReaderTests.cs`, `TarReaderAsyncTests.cs` |
 

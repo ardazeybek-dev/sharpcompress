@@ -219,6 +219,16 @@ internal sealed partial class TarHeader
                     Name = namePrefix + "/" + Name;
                 }
             }
+
+            if (entryType == EntryType.SparseFile && HasGnuMagic(buffer))
+            {
+                SparseMap = await ReadGnuSparseMapAsync(
+                        reader.BaseStream,
+                        buffer,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+            }
         }
         finally
         {
@@ -226,6 +236,9 @@ internal sealed partial class TarHeader
         }
 
         pendingMetadata.ApplyTo(this, longName, longLink);
+        await ReadPaxSparseMapAsync(reader.BaseStream, pendingMetadata.Sparse, cancellationToken)
+            .ConfigureAwait(false);
+        ValidateSparseMap();
 
         if (entryType != EntryType.LongName && Name.Length == 0)
         {
