@@ -193,6 +193,29 @@ public class TarHeaderNameTests
         Assert.Equal(["dir/file.txt"], await ReadKeys(saved, useAsync));
     }
 
+    // "star" writes a POSIX magic, a prefix of 131 bytes and then atime and ctime.
+    [Theory]
+    [InlineData(false, "")]
+    [InlineData(true, "")]
+    [InlineData(false, "dir")]
+    [InlineData(true, "dir")]
+    public async Task Star_Header_Times_Are_Not_Part_Of_The_Name(bool useAsync, string prefix)
+    {
+        using var saved = new MemoryStream();
+        var file = UstarHeader(
+            "file.txt",
+            '0',
+            linkName: "",
+            prefix: prefix.PadRight(131, '\0') + "13012311302 13012312050 "
+        );
+        saved.Write(file, 0, file.Length);
+        saved.Write(new byte[1024], 0, 1024);
+
+        saved.Position = 0;
+        var expected = prefix.Length == 0 ? "file.txt" : prefix + "/file.txt";
+        Assert.Equal([expected], await ReadKeys(saved, useAsync));
+    }
+
     private static async Task<List<string?>> ReadKeys(
         Stream stream,
         bool useAsync,

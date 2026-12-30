@@ -212,7 +212,7 @@ internal sealed partial class TarHeader
                 && !HasGnuMagic(buffer)
             )
             {
-                var namePrefix = DecodeNullTerminated(buffer, 345, 157);
+                var namePrefix = ReadNamePrefix(buffer);
 
                 if (!string.IsNullOrEmpty(namePrefix))
                 {

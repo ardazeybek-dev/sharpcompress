@@ -358,7 +358,7 @@ internal sealed partial class TarHeader
             && !HasGnuMagic(buffer)
         )
         {
-            var namePrefix = DecodeNullTerminated(buffer, 345, 157);
+            var namePrefix = ReadNamePrefix(buffer);
 
             if (!string.IsNullOrEmpty(namePrefix))
             {
@@ -390,6 +390,19 @@ internal sealed partial class TarHeader
     // The magic and version of a GNU header are "ustar  ", those of a POSIX header "ustar", NUL
     // and "00". A GNU header has no name prefix: that place holds atime, ctime and sparse data.
     private static bool HasGnuMagic(byte[] buffer) => buffer[262] == ' ' && buffer[263] == ' ';
+
+    // Unlike other fields, a prefix that starts with NUL is always empty: "star" stores the
+    // access and change times in the last bytes of the field, after the NUL.
+    private string ReadNamePrefix(byte[] buffer)
+    {
+        var decoded = ArchiveEncoding.Decode(buffer, 345, 155);
+#if LEGACY_DOTNET
+        var end = decoded.IndexOf('\0');
+#else
+        var end = decoded.IndexOf('\0', StringComparison.Ordinal);
+#endif
+        return end < 0 ? decoded : decoded.Substring(0, end);
+    }
 
     private string ReadLongName(BinaryReader reader, byte[] buffer)
     {
