@@ -28,7 +28,8 @@ public partial class TarEntry : Entry
 
     public override long CompressedSize => _filePart?.Header.Size ?? 0;
 
-    public override long Size => _filePart?.Header.Size ?? 0;
+    public override long Size =>
+        _filePart?.Header.SparseMap?.RealSize ?? _filePart?.Header.Size ?? 0;
 
     public override DateTime? LastModifiedTime => _filePart?.Header.LastModifiedTime;
 

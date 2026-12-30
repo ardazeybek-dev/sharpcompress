@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using SharpCompress.Common.Tar;
 
 namespace SharpCompress.Common;
 
@@ -14,6 +15,10 @@ public partial class EntryStream
     public async ValueTask SkipEntryAsync(CancellationToken cancellationToken = default)
     {
         DisableCrcCheck();
+        if (_stream is TarSparseStream sparseStream)
+        {
+            sparseStream.SkipHoles = true;
+        }
         await this.SkipAsync(cancellationToken).ConfigureAwait(false);
         _completed = true;
     }
