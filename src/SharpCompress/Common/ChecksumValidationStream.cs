@@ -25,6 +25,7 @@ internal sealed partial class ChecksumValidationStream
     private long _remaining;
     private bool _mismatch;
     private bool _disposed;
+    private byte[]? _singleByte;
 
     Stream IStreamStack.BaseStream() => _stream;
 
@@ -61,6 +62,8 @@ internal sealed partial class ChecksumValidationStream
 
     public override Task FlushAsync(CancellationToken cancellationToken) =>
         _stream.FlushAsync(cancellationToken);
+
+    public override int ReadByte() => this.ReadSingleByte(ref _singleByte);
 
     [Zomp.SyncMethodGenerator.CreateSyncVersion]
     public override async Task<int> ReadAsync(

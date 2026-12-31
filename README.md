@@ -1,6 +1,6 @@
 # SharpCompress
 
-SharpCompress is a compression library in pure C# for .NET Framework 4.8, .NET Standard 2.0/2.1, .NET 8.0, and .NET 10.0 that can unrar, un7zip, unzip, untar, unbzip2, ungzip, unlzip, unxz, unzstd, unarc, unarj, unace, and unlzw with forward-only reading and file random access APIs. Write support for zip, tar, bzip2, gzip, lzip, zstandard compression streams, and 7zip archives is implemented.
+SharpCompress is a compression library in pure C# for .NET Framework 4.8, .NET Standard 2.0/2.1, .NET 8.0, and .NET 10.0 that can unrar, un7zip, unzip, untar, unbzip2, ungzip, unlzip, unxz, unzstd, unarc, unarj, unace, unlzw, and uncab with forward-only reading and file random access APIs. Write support for zip, tar, bzip2, gzip, lzip, zstandard compression streams, and 7zip archives is implemented.
 
 The major feature is support for non-seekable streams so large files can be processed on the fly (i.e. download stream).
 
@@ -19,7 +19,9 @@ For security concerns, see the [security policy](SECURITY.md) and [report vulner
 For other issues, [open a GitHub issue](https://github.com/adamhathcock/sharpcompress/issues/new).
 
 Check the [Supported Formats](docs/FORMATS.md), [API Reference](docs/API.md), and [Basic Usage](docs/USAGE.md).
-Upgrading from 0.50? See the [0.51 migration guide](docs/API_CHANGES_0.50_TO_0.51.md).
+Upgrading from 0.50? Start with the [0.51 release notes](docs/RELEASE_NOTES.md#051)
+and [migration guide](docs/API_CHANGES_0.50_TO_0.51.md). Rebuild applications that
+use `IEntry.Crc` and move `CheckCrc` from `ExtractionOptions` to `ReaderOptions`.
 
 ## Custom Compression Providers
 
@@ -47,6 +49,8 @@ Hi everyone. I hope you're using SharpCompress and finding it useful. Please giv
 Please do not email me directly to ask for help. If you think there is a real issue, please report it here.
 
 ## Want to contribute?
+
+See the [contributing guide](CONTRIBUTING.md) for branch selection, build instructions, and pull request guidelines.
 
 The [0.51 stabilization roadmap](docs/roadmap.md)
 lists open questions, existing tests and what to verify. If your idea spans

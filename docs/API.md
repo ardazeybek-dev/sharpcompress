@@ -98,6 +98,11 @@ Reading the property does not validate the payload. A format may verify other
 integrity data even when `Crc` is `null`, such as RAR5 BLAKE2sp or WinZip AE-2
 authentication.
 
+For ZIP entries with a data descriptor, `ZipReader` can initially report
+`Size` and `CompressedSize` as 0 and `Crc` as `null`. It reads the descriptor
+when advancing to the next entry. Use `ZipArchive` to read available values
+from the central directory before opening the entry.
+
 ### Entry checksums
 
 `ReaderOptions.CheckCrc` defaults to `true` for both archive and reader APIs.
@@ -109,10 +114,10 @@ partially read entry does not verify the unread tail.
 | --- | --- |
 | ZIP | CRC32 when reliable metadata is available at stream open. A forward-only data descriptor may arrive too late. |
 | 7z | Stored CRC32 for entries with data. |
-| RAR | CRC32 or BLAKE2sp for unencrypted entries with checksums. |
+| RAR | CRC32 or BLAKE2sp for unencrypted entries; CRC32 for encrypted RAR 2.9–4.x entries. |
 | Standalone GZip | Member CRC32 and size with the built-in decoder. |
 | ARC, ARJ, ACE | ARC CRC16, ARJ CRC32 or ACE CRC32 where supported. |
-| TAR, LZW | No entry payload CRC. |
+| TAR, LZW, CAB | No entry payload CRC. CAB verifies nonzero block checksums independently of `CheckCrc`. |
 
 `CheckCrc = false` disables these optional checks. WinZip AES authentication,
 header checks and decoder integrity checks, including compressed TAR wrappers,
@@ -128,8 +133,12 @@ checksum validation. Disposing a partially read Archive entry stream does not
 validate the unread payload. Reader entry streams normally drain unread data
 on disposal (synchronous or asynchronous) unless the reader is cancelled.
 The drain skips the optional checksum but can still report decoding errors.
-Encrypted entries retain the existing checksum-checking
-limitations; this does not add authentication for encrypted RAR data.
+
+For encrypted RAR 2.9–4.x entries, a CRC mismatch can indicate a wrong
+password or damaged data. Read to EOF before accepting the output, especially
+for stored files where decompression cannot detect a wrong password.
+Encrypted RAR5 entries skip CRC32 and BLAKE2sp validation. A CRC does not
+authenticate encrypted data.
 
 ### 7z Entry Integrity
 
@@ -367,8 +376,8 @@ await writer.WriteAllAsync("C:\\source", "*", SearchOption.AllDirectories, cance
 
 `TarWriter.Write` and `WriteAsync` copy from the current position. By default
 the header uses `source.Length`. Pass an explicit `size` for a non-seekable
-stream or to copy a slice. A short source throws `ArchiveOperationException`;
-discard the incomplete output. `TarArchive.AddEntry` and
+stream or to copy a slice. A short source throws `ArchiveOperationException`.
+If it was not seekable, discard the incomplete output. `TarArchive.AddEntry` and
 `AddEntryAsync` require seekable input and saving starts at offset zero.
 See [TAR file writing](TAR_SPEC.md#file-writing) for zero-size behavior.
 
@@ -512,6 +521,7 @@ var options = new ReaderOptions
     RewindableBufferSize = 1_048_576,
     MaxSevenZipEntries = 250_000, // Includes directories and empty files; zero permits only empty 7z archives.
     MaxSevenZipDecodedMetadataBytes = 256L << 20, // 256 MiB across the encoded header and additional metadata streams.
+    MaxSevenZipParallelFolderBytes = 256L << 20, // 256 MiB per temporary file for parallel 7z decoding.
     CheckCrc = true, // Default: validate available entry checksums.
     EnableParallelism = false,
 };
@@ -646,6 +656,8 @@ Set `MaxEntryBytes` to cap each entry's output and `MaxTotalBytes` to cap the co
 
 The limits count payload bytes actually copied, not archive-reported sizes. Exceeding a limit throws `ExtractionException` before writing beyond it. Extraction is not rolled back: completed files and a partial file may remain. A forward-only reader is cancelled on a limit failure and cannot continue. Limits do not cap the number of files, decoder memory, or disk space used by filesystem metadata.
 
+Parallel 7z LZMA2 decoding can buffer a whole folder (potentially several entries) in a temporary file before extraction counts any output. `ReaderOptions.MaxSevenZipParallelFolderBytes` controls this separately. It accepts non-negative byte counts and defaults to 256 MiB per folder. Larger folders decode sequentially. Zero disables parallel folder decoding without affecting other formats.
+
 WinZip AES authentication is always checked, including when `CheckCrc` is disabled. Complete or dispose entry streams to verify authentication; plaintext returned before completion must not be treated as authenticated. Invalid authentication tags throw `InvalidFormatException`, and missing ciphertext or tag bytes throw `IncompleteArchiveException`.
 
 7z AES key derivation accepts iteration exponents 0 through 24 and the special `0x3F` direct-key mode. Larger iteration exponents throw `NotSupportedException` before key derivation, including when salt and IV are absent.
@@ -775,6 +787,7 @@ ArchiveType.Arc
 ArchiveType.Arj
 ArchiveType.Ace
 ArchiveType.Lzw
+ArchiveType.Cab
 ```
 
 ---

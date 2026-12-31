@@ -549,7 +549,7 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
         if (!_readCompleted)
         {
             // The compressed data is cut off. GZipStream reports that when it is disposed.
-            if (_gzipEntryName is not null)
+            if (_gzipHeaderRead)
             {
                 throw new IncompleteArchiveException("Unexpected end of GZIP data.");
             }
@@ -768,17 +768,7 @@ internal partial class ZlibBaseStream : Stream, IStreamStack
     //_outStream.Seek(offset, origin);
     public override void SetLength(Int64 value) => _stream.SetLength(value);
 
-#if NOT
-    public int Read()
-    {
-        if (Read(_buf1, 0, 1) == 0)
-            return 0;
-        // calculate CRC after reading
-        if (crc != null)
-            crc.SlurpBlock(_buf1, 0, 1);
-        return (_buf1[0] & 0xFF);
-    }
-#endif
+    public override int ReadByte() => this.ReadSingleByte(ref _buf1);
 
     private bool nomoreinput;
     private bool _readCompleted;
