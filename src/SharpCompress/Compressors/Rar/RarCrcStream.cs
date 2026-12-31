@@ -4,14 +4,16 @@ using SharpCompress.Common.Rar.Headers;
 
 namespace SharpCompress.Compressors.Rar;
 
-internal partial class RarCrcStream : RarStream
+internal partial class RarCrcStream : RarStream, IEntryChecksum
 {
     private readonly string? _key;
     private readonly MultiVolumeReadOnlyStreamBase _readStream;
     private uint _currentCrc;
-    private readonly bool _disableCrc;
+    private bool _disableCrc;
 
-    private RarCrcStream(
+    void IEntryChecksum.DisableCheck() => _disableCrc = true;
+
+    internal RarCrcStream(
         IRarUnpack unpack,
         FileHeader fileHeader,
         MultiVolumeReadOnlyStreamBase readStream
@@ -20,18 +22,11 @@ internal partial class RarCrcStream : RarStream
     {
         this._readStream = readStream;
         _key = fileHeader.FileName;
-        _disableCrc = fileHeader.IsEncrypted;
+        // RAR 2.9 - 4.x stores the plain CRC32 of encrypted files, and it is the only way to
+        // detect a wrong password there. RAR5 can store checksums tweaked with the encryption
+        // key, which is not done here; RAR5 has a password check value for wrong passwords.
+        _disableCrc = fileHeader.IsEncrypted && fileHeader.IsRar5;
         ResetCrc();
-    }
-
-    public static RarCrcStream Create(
-        IRarUnpack unpack,
-        FileHeader fileHeader,
-        MultiVolumeReadOnlyStream readStream
-    )
-    {
-        var stream = new RarCrcStream(unpack, fileHeader, readStream);
-        return stream;
     }
 
     // Async methods moved to RarCrcStream.Async.cs

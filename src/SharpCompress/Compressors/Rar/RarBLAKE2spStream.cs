@@ -5,10 +5,12 @@ using SharpCompress.Common.Rar.Headers;
 
 namespace SharpCompress.Compressors.Rar;
 
-internal partial class RarBLAKE2spStream : RarStream
+internal partial class RarBLAKE2spStream : RarStream, IEntryChecksum
 {
     private readonly MultiVolumeReadOnlyStreamBase readStream;
-    private readonly bool disableCRCCheck;
+    private bool disableCRCCheck;
+
+    void IEntryChecksum.DisableCheck() => disableCRCCheck = true;
 
     private const int BLAKE2S_NUM_ROUNDS = 10;
     private const uint BLAKE2S_FINAL_FLAG = ~(uint)0;
@@ -102,8 +104,9 @@ internal partial class RarBLAKE2spStream : RarStream
 
     private BLAKE2SP? _blake2sp;
     private byte[]? _hash;
+    private readonly string? _key;
 
-    private RarBLAKE2spStream(
+    internal RarBLAKE2spStream(
         IRarUnpack unpack,
         FileHeader fileHeader,
         MultiVolumeReadOnlyStreamBase readStream
@@ -111,20 +114,11 @@ internal partial class RarBLAKE2spStream : RarStream
         : base(unpack, fileHeader, readStream)
     {
         this.readStream = readStream;
+        _key = fileHeader.FileName;
 
         // TODO: rar uses a modified hash xor'ed with encryption key?
         disableCRCCheck = fileHeader.IsEncrypted;
         this._blake2sp = CreateBlake2sp();
-    }
-
-    public static RarBLAKE2spStream Create(
-        IRarUnpack unpack,
-        FileHeader fileHeader,
-        MultiVolumeReadOnlyStream readStream
-    )
-    {
-        var stream = new RarBLAKE2spStream(unpack, fileHeader, readStream);
-        return stream;
     }
 
     // Async methods moved to RarBLAKE2spStream.Async.cs
@@ -354,7 +348,7 @@ internal partial class RarBLAKE2spStream : RarStream
             if (!disableCRCCheck && !GetCrc().SequenceEqual(readStream.CurrentCrc))
             {
                 // NOTE: we use the last FileHeader in a multipart volume to check CRC
-                throw ChecksumMismatch("file crc mismatch");
+                throw ChecksumMismatch("file crc mismatch: " + _key);
             }
         }
 

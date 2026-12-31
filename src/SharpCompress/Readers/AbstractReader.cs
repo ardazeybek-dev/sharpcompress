@@ -160,6 +160,10 @@ public abstract partial class AbstractReader<TEntry, TVolume> : IReader, IAsyncR
     private void Skip()
     {
         var part = Entry.Parts.First();
+        if (!part.NeedsSkip)
+        {
+            return;
+        }
 
         if (!Entry.IsSplitAfter && !Entry.IsSolid && Entry.CompressedSize > 0)
         {
@@ -168,8 +172,12 @@ public abstract partial class AbstractReader<TEntry, TVolume> : IReader, IAsyncR
 
             if (rawStream != null)
             {
-                var bytesToAdvance = Entry.CompressedSize;
-                rawStream.Skip(bytesToAdvance);
+                // A seek can pass the end of a truncated input, so read the last byte.
+                rawStream.Skip(Entry.CompressedSize - 1);
+                if (rawStream.ReadByte() < 0)
+                {
+                    throw SkippedDataEnded();
+                }
                 part.Skipped = true;
                 return;
             }
@@ -186,6 +194,9 @@ public abstract partial class AbstractReader<TEntry, TVolume> : IReader, IAsyncR
             throw;
         }
     }
+
+    private static IncompleteArchiveException SkippedDataEnded() =>
+        new("Unexpected end of stream while skipping entry data.");
 
     public void WriteEntryTo(Stream writableStream) =>
         WriteEntryTo(writableStream, Options.BufferSize);
@@ -275,7 +286,7 @@ public abstract partial class AbstractReader<TEntry, TVolume> : IReader, IAsyncR
     /// Retains a reference to the entry stream, so we can check whether it completed later.
     /// </summary>
     protected EntryStream CreateEntryStream(Stream? decompressed) =>
-        new(this, decompressed.NotNull());
+        new(this, Entry.OpenCheckedStream(decompressed.NotNull()));
 
     protected virtual EntryStream GetEntryStream() =>
         CreateEntryStream(Entry.Parts.First().GetCompressedStream());

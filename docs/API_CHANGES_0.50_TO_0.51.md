@@ -5,6 +5,17 @@ upgrading from 0.50.0, see [changes in the 0.50 patch releases](#changes-in-the-
 
 ## Breaking changes
 
+### Nullable entry CRCs
+
+`IEntry.Crc` and `Entry.Crc` changed from `long` to `uint?`. Rebuild consumers
+and update custom implementations to return `uint?`. A stored zero is valid.
+An absent or unavailable CRC is `null`, including a split RAR file whose
+whole-file CRC is not yet known. ARC reports its 16-bit CRC as a `uint`.
+
+Use `if (entry.Crc is uint crc)` to handle a known value. For callers that
+intentionally treat missing values as zero, use `long value = entry.Crc ?? 0u;`.
+This metadata change does not disable checksum validation.
+
 ### Target frameworks
 
 SharpCompress no longer ships a `net6.0` assembly. NuGet selects the
@@ -67,8 +78,9 @@ or replace a hard link target or use USTAR with long link names.
 `TarArchive.AddEntry` and `AddEntryAsync` use the full source length when
 `size` is omitted or zero. To add an empty file, provide an empty stream.
 Direct `TarWriter` calls start at the current position. Rewind first or pass
-the remaining byte count. A short source throws `ArchiveOperationException`
-after the header has been written. Discard that output and start again.
+the remaining byte count. A short source throws `ArchiveOperationException`.
+A seekable source is checked before the header is written, so the writer stays
+usable. For other sources, discard the output and start again.
 See [writing part of a stream](USAGE.md#write-a-tar-entry-from-the-current-position).
 
 ### Concatenated streams
@@ -83,12 +95,30 @@ See [writing part of a stream](USAGE.md#write-a-tar-entry-from-the-current-posit
   readers can follow [GZip, BZip2 and XZ boundaries](FORMATS.md#compressed-tar-streams)
   within a single TAR archive.
 
+### 7z metadata limits
+
+Reading 7z metadata can now throw `InvalidFormatException` when you first
+enumerate entries. `ReaderOptions.MaxSevenZipEntries` defaults to 250,000,
+including directories and empty files. `MaxSevenZipDecodedMetadataBytes`
+defaults to 256 MiB across the encoded header and additional metadata streams.
+For trusted archives that exceed either limit, [set the corresponding option
+when opening the archive](USAGE.md#limit-7z-entries). These limits are separate
+from [extraction output limits](#extraction-output-limits).
+
 ### Truncated TAR entries and reader failures
+
+This section also applies to [truncated entries of other formats](#truncated-entries-of-other-formats).
 
 In 0.50.12, a TAR entry could return fewer bytes than its header declared
 without reporting an error. In 0.51, reading or skipping the entry throws
 `IncompleteArchiveException` if the source ends early. For compressed TAR
 files, the decoder may report its own error first.
+
+A nonzero TAR entry header with a bad checksum now raises
+`IncompleteArchiveException` during enumeration. Previously, the listing could
+end silently at that header. This also affects archives with stray nonzero
+padding in place of an end block. An all-zero block or EOF at a block
+boundary still ends the archive normally. See [TAR reader behavior](TAR_SPEC.md#reader-behavior).
 
 Handle errors around the entire `using` or `await using` block. Disposing a
 partially read entry can uncover truncation while skipping the remaining data.
@@ -99,6 +129,57 @@ Discard partial output. After disposing a forward-only reader's entry stream,
 check `reader.Cancelled` before continuing. If it is `true`, stop reading:
 advancing throws `ReaderCancelledException`. A checksum failure in a non-solid
 RAR can leave the reader usable when it has fully consumed the entry.
+
+### Listing a damaged archive again
+
+If listing the entries of an archive fails, listing them again on the same object
+now throws the same error. Before, the second listing ended without an error and
+looked complete, although entries were missing. This applies to `Entries`,
+`EntriesAsync` and members that use them, such as `TotalSize`. Open the archive
+again to retry after a temporary error.
+
+### Truncated entries of other formats
+
+Reading a ZIP, RAR, ARJ, ACE, ARC or flat GZip entry whose data ends early now throws
+`IncompleteArchiveException`, also with `CheckCrc = false`. Before, forward-only ZIP entries with a data
+descriptor returned the available bytes and then the end of the stream. Other
+entries did the same when the CRC check was off, and reported a CRC mismatch
+when it was on. A truncated RAR entry could even return its full size with wrong
+bytes. ZIP and RAR decoders that already failed on truncated input now throw
+this exception instead of `InvalidFormatException` or `ArchiveOperationException`.
+Truncation of a flat [`.Z` file](FORMATS.md#truncated-lzw-files) cannot be detected.
+
+Moving a forward-only reader past an unread entry now reports truncation too.
+Before, ARJ, ACE, ARC and RAR readers ended without an error and left out the
+remaining entries. To list a damaged archive as far as possible, catch the
+exception and keep the entries already returned.
+
+After a read fails with any `SharpCompressException`, disposing the reader's
+entry stream no longer decodes the entry again. Code that caught a second
+exception from disposal now sees only the first one.
+
+### Entry checksum validation
+
+`ReaderOptions.CheckCrc` replaces `ExtractionOptions.CheckCrc` and defaults
+to `true`. Remove `CheckCrc = true` from extraction options. To opt out,
+set `CheckCrc = false` when opening the archive or reader:
+
+```csharp
+using var archive = ArchiveFactory.OpenArchive(path, new ReaderOptions { CheckCrc = false });
+archive.WriteToDirectory(destination);
+```
+
+The setting applies to all entries opened through that instance. Full reads
+through `OpenEntryStream`, `WriteTo`, `WriteEntryTo` and their async variants
+can now report a checksum mismatch even without extraction options. Read to
+EOF to complete validation. Disposing a partially read reader entry skips
+optional validation of its unread tail, including for RAR. Authentication
+and required decoder checks still run. See [entry checksums](API.md#entry-checksums).
+
+Encrypted RAR 2.9–4.x entries now participate in CRC validation. A wrong
+password for a stored file can surface as `InvalidFormatException` at the end
+of the read. Discard output if validation fails. Encrypted RAR5 entries still
+skip [payload checksum validation](API.md#rar-entry-integrity).
 
 ### Custom options implementations
 
@@ -130,6 +211,13 @@ These `ArchiveFactory` methods remain available but emit obsolete warnings:
 `GetFileParts` retain their signatures.
 
 ## Added APIs and capabilities
+
+### Microsoft Cabinet files
+
+Use `ReaderFactory.OpenReader` or `OpenAsyncReader` for `.cab` files, including
+non-seekable input. `CabReader` extracts stored and MSZIP files from a single
+cabinet. LZX and Quantum entries can be listed only. See [CAB limitations and
+temporary storage](FORMATS.md#cab-format-notes).
 
 ### Extraction output limits
 
@@ -163,11 +251,20 @@ a password.
 supported parallel operations, including 7z LZMA2 decoding and forward-only
 WinZip AES key derivation.
 
+`ReaderOptions.MaxSevenZipParallelFolderBytes` limits temporary storage per
+parallel 7z folder decode to 256 MiB by default. Larger folders decode
+sequentially. Set it to zero to disable parallel 7z folder decoding.
+
 `WriterOptions.EnableParallelism` and `WithEnableParallelism(...)` are also
 available. The writer setting currently has no effect.
 
 ### Streams and async operations
 
+- `ZlibStream` accepts `leaveOpen: true` after the compression level. Dispose
+  the wrapper to finish compression before reusing the underlying stream.
+- `LZipStream.Create` and `CreateAsync` accept a compression dictionary size
+  from 4 KiB to 512 MiB. The default remains 104 KiB. Check the
+  [decoder limit](FORMATS.md#lzip-format-notes) before choosing a large dictionary.
 - `EntryStream`, `SharpCompressStream`, and `ZlibStream` support `DisposeAsync()`
   on all targets, including .NET Framework 4.8 and .NET Standard 2.0, where
   `System.IO.Stream` itself does not expose it.
@@ -183,7 +280,9 @@ available. The writer setting currently has no effect.
 - Saving a `TarArchive` now preserves existing permissions and numeric
   owner/group IDs. See [TAR metadata](#tar-metadata) for link handling.
 - Seekable [ZIP and ZIP64 archives with leading data](FORMATS.md#zip-format-notes)
-  can open without `LookForHeader`.
+  can open without `LookForHeader`. `ZipArchive.IsZipFile` and `IsZipFileAsync`
+  now recognize these archives too. Forward-only readers still need the input
+  positioned at the ZIP data.
 - `ReaderOptions.LookForHeader` can search for embedded or self-extracting
   archives up to 4 MiB for RAR and 8 MiB for 7z. Searching beyond the start of a
   7z stream requires a seekable stream.

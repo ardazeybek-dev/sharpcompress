@@ -1,15 +1,20 @@
 using System;
 using System.IO;
+using SharpCompress.IO;
 
 namespace SharpCompress.Compressors.Filters;
 
-internal abstract partial class Filter : Stream
+internal abstract partial class Filter : Stream, IFaultableStream
 {
     protected bool _isEncoder;
     protected Stream _baseStream;
 
+    // A filter only transforms bytes, so it is faulted when the decoder it reads from is.
+    bool IFaultableStream.IsFaulted => _baseStream is IFaultableStream { IsFaulted: true };
+
     private readonly byte[] _tail;
     private readonly byte[] _window;
+    private byte[]? _singleByte;
     private int _transformed;
     private int _read;
     private bool _endReached;
@@ -35,6 +40,8 @@ internal abstract partial class Filter : Stream
     }
 
     public override bool CanRead => !_isEncoder;
+
+    public override int ReadByte() => this.ReadSingleByte(ref _singleByte);
 
     public override bool CanSeek => false;
 

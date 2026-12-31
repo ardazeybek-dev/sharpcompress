@@ -17,6 +17,42 @@ namespace SharpCompress.Test.Rar;
 public class RarCrcExtractionTests : ArchiveTests
 {
     [Theory]
+    [InlineData("Rar.rar")]
+    [InlineData("Rar5.rar")]
+    [InlineData("Rar5.crc_blake2.rar")]
+    public async Task CheckCrc_False_Skips_Optional_Entry_Checks(string archiveName)
+    {
+        var path = Path.Combine(TEST_ARCHIVES_PATH, archiveName);
+        var options = new ReaderOptions { CheckCrc = false };
+        using (var archive = RarArchive.OpenArchive(path, options))
+        {
+            var entry = CorruptFirstFileCrc(archive);
+            entry.WriteTo(Stream.Null);
+        }
+
+        var token = TestContext.Current.CancellationToken;
+        await using var reader = await ReaderFactory.OpenAsyncReader(path, options, token);
+        while (await reader.MoveToNextEntryAsync(token) && reader.Entry.IsDirectory) { }
+        Assert.IsType<RarReaderEntry>(reader.Entry).FileHeader.FileCrc.NotNull()[0] ^= 0xff;
+        await reader.WriteEntryToAsync(Stream.Null, token);
+    }
+
+    [Theory]
+    [InlineData("Rar.rar")]
+    [InlineData("Rar5.crc_blake2.rar")]
+    public void Partial_Reader_Disposal_Skips_Unread_Checksum(string archiveName)
+    {
+        using var reader = ReaderFactory.OpenReader(Path.Combine(TEST_ARCHIVES_PATH, archiveName));
+        while (reader.MoveToNextEntry() && reader.Entry.IsDirectory) { }
+        Assert.IsType<RarReaderEntry>(reader.Entry).FileHeader.FileCrc.NotNull()[0] ^= 0xff;
+        using (var input = reader.OpenEntryStream())
+        {
+            Assert.NotEqual(-1, input.ReadByte());
+        }
+        Assert.True(reader.MoveToNextEntry());
+    }
+
+    [Theory]
     [InlineData("Rar.rar", false, false)]
     [InlineData("Rar.rar", true, false)]
     [InlineData("Rar5.rar", false, false)]
@@ -193,10 +229,10 @@ public class RarCrcExtractionTests : ArchiveTests
 
         Assert.True(reader.MoveToNextEntry());
         var entry = reader.Entry;
-        Assert.Equal(0xD1256687L, entry.Crc);
+        Assert.Null(entry.Crc);
         reader.WriteEntryTo(output);
         Assert.Equal("hello", Encoding.UTF8.GetString(output.ToArray()));
-        Assert.Equal(0xD1256687L, entry.Crc);
+        Assert.Null(entry.Crc);
         Assert.False(reader.MoveToNextEntry());
     }
 
@@ -219,10 +255,10 @@ public class RarCrcExtractionTests : ArchiveTests
 
         Assert.True(await reader.MoveToNextEntryAsync(cancellationToken));
         var entry = reader.Entry;
-        Assert.Equal(0xD1256687L, entry.Crc);
+        Assert.Null(entry.Crc);
         await reader.WriteEntryToAsync(output, cancellationToken);
         Assert.Equal("hello", Encoding.UTF8.GetString(output.ToArray()));
-        Assert.Equal(0xD1256687L, entry.Crc);
+        Assert.Null(entry.Crc);
         Assert.False(await reader.MoveToNextEntryAsync(cancellationToken));
     }
 
@@ -351,6 +387,33 @@ public class RarCrcExtractionTests : ArchiveTests
         await Assert.ThrowsAsync<InvalidFormatException>(async () =>
             await entry.WriteToAsync(Stream.Null, cancellationToken: CancellationToken.None)
         );
+    }
+
+    [Theory]
+    [InlineData("Rar.rar")]
+    [InlineData("Rar5.rar")]
+    [InlineData("Rar5.crc_blake2.rar")]
+    public async Task Checksum_Mismatch_Message_Contains_Entry_Name(string archiveName)
+    {
+        var path = Path.Combine(TEST_ARCHIVES_PATH, archiveName);
+
+        using (var archive = RarArchive.OpenArchive(path))
+        {
+            var entry = CorruptFirstFileCrc(archive);
+            var ex = Assert.Throws<InvalidFormatException>(() => entry.WriteTo(Stream.Null));
+            Assert.Contains(entry.Key.NotNull(), ex.Message);
+        }
+
+        await using (var archive = await RarArchive.OpenAsyncArchive(path))
+        {
+            var entry = (RarArchiveEntry)
+                await archive.EntriesAsync.Where(e => !e.IsDirectory).FirstAsync();
+            CorruptCrc(entry);
+            var ex = await Assert.ThrowsAsync<InvalidFormatException>(async () =>
+                await entry.WriteToAsync(Stream.Null, cancellationToken: CancellationToken.None)
+            );
+            Assert.Contains(entry.Key.NotNull(), ex.Message);
+        }
     }
 
     private static RarArchiveEntry CorruptFirstFileCrc(IArchive archive)

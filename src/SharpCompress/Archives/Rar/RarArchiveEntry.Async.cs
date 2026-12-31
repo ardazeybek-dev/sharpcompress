@@ -19,25 +19,10 @@ public partial class RarArchiveEntry
         var readStream = await MultiVolumeReadOnlyAsyncStream
             .Create(Parts.ToAsyncEnumerable().CastAsync<RarFilePart>())
             .ConfigureAwait(false);
-        RarStream stream;
-        if (IsRarV3)
-        {
-            stream = await RarCrcStream
-                .CreateAsync(archive.UnpackV1.Value, FileHeader, readStream, cancellationToken)
-                .ConfigureAwait(false);
-        }
-        else if (FileHeader.FileCrc?.Length > 5)
-        {
-            stream = await RarBLAKE2spStream
-                .CreateAsync(archive.UnpackV2017.Value, FileHeader, readStream, cancellationToken)
-                .ConfigureAwait(false);
-        }
-        else
-        {
-            stream = await RarCrcStream
-                .CreateAsync(archive.UnpackV2017.Value, FileHeader, readStream, cancellationToken)
-                .ConfigureAwait(false);
-        }
+        var stream = CreateDecoder(
+            IsRarV3 ? archive.UnpackV1.Value : archive.UnpackV2017.Value,
+            readStream
+        );
 
         try
         {
@@ -47,7 +32,14 @@ public partial class RarArchiveEntry
         catch
         {
             // Initialization can fail before the caller can dispose the pooled stream buffers.
-            await stream.DisposeAsync().ConfigureAwait(false);
+            try
+            {
+                await stream.DisposeAsync().ConfigureAwait(false);
+            }
+            catch
+            {
+                // Preserve the initialization failure.
+            }
             throw;
         }
     }

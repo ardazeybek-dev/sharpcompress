@@ -14,6 +14,10 @@ namespace SharpCompress.Compressors.LZMA;
 
 internal abstract class DecoderStream2 : Stream
 {
+    private byte[]? _singleByte;
+
+    public override int ReadByte() => this.ReadSingleByte(ref _singleByte);
+
     public override bool CanRead => true;
 
     public override bool CanSeek => false;
@@ -303,7 +307,10 @@ internal static class DecoderStreamHelper
                     return packed;
                 }
 
-                var properties = coder._props.NotNull();
+                var properties = DecoderRegistry.RequireLzmaProperties(
+                    coder._methodId,
+                    coder._props
+                );
                 var size = folderInfo._unpackSizes[0];
                 return
                     reusableWindow is not null
@@ -389,7 +396,10 @@ internal static class DecoderStreamHelper
                     return packed;
                 }
 
-                var properties = coder._props.NotNull();
+                var properties = DecoderRegistry.RequireLzmaProperties(
+                    coder._methodId,
+                    coder._props
+                );
                 var size = folderInfo._unpackSizes[0];
                 return
                     reusableWindow is not null

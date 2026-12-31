@@ -108,6 +108,7 @@ Reader behavior:
 - It works with non-seekable input streams.
 - It applies decompression based on the detected wrapper compression type before parsing tar headers.
 - Entry streams are backed by `TarReadOnlySubStream`.
+- An all-zero block, or the end of the stream at a block boundary, ends the archive. A header block that is not all zeros and fails the checksum throws `IncompleteArchiveException`, also in `TarArchive`.
 
 `TarReadOnlySubStream` has an important behavior: disposing an entry stream consumes any unread entry bytes and any required 512-byte padding so that the next header can be read correctly. This is what makes skipping entries work in streaming mode.
 
@@ -207,9 +208,14 @@ Direct writes start at the current source position. A `null` or omitted `size`
 uses `source.Length`, including any bytes already read. Rewind to write the
 whole stream or supply the exact byte count to copy. Zero writes an empty file.
 A non-seekable source requires an explicit size or the writer throws
-`ArgumentException`. If the source ends early, `ArchiveOperationException`
-can leave a header and partial file in the output. Discard the incomplete
-archive; disposing the writer cannot repair the entry.
+`ArgumentException`.
+
+A short source throws `ArchiveOperationException`. If the source is seekable, the
+writer compares the size with the remaining bytes first and writes nothing on
+failure, so you can continue with other entries. A non-seekable source, a
+`SharpCompressStream` or a source that shrinks during the copy can fail after the
+header is written. If the output has grown, discard the incomplete archive;
+disposing the writer cannot repair the entry.
 
 `TarArchive.AddEntry` and `AddEntryAsync` require a readable, seekable stream.
 An omitted or zero size captures `source.Length` when the entry is added.

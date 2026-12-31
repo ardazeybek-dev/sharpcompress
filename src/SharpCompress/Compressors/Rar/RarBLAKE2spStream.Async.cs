@@ -9,17 +9,6 @@ namespace SharpCompress.Compressors.Rar;
 
 internal partial class RarBLAKE2spStream : RarStream
 {
-    public static ValueTask<RarBLAKE2spStream> CreateAsync(
-        IRarUnpack unpack,
-        FileHeader fileHeader,
-        MultiVolumeReadOnlyAsyncStream readStream,
-        CancellationToken cancellationToken = default
-    )
-    {
-        var stream = new RarBLAKE2spStream(unpack, fileHeader, readStream);
-        return new ValueTask<RarBLAKE2spStream>(stream);
-    }
-
     public override async Task<int> ReadAsync(
         byte[] buffer,
         int offset,
@@ -39,7 +28,7 @@ internal partial class RarBLAKE2spStream : RarStream
             if (!disableCRCCheck && !GetCrc().SequenceEqual(readStream.CurrentCrc))
             {
                 // NOTE: we use the last FileHeader in a multipart volume to check CRC
-                throw ChecksumMismatch("file crc mismatch");
+                throw ChecksumMismatch("file crc mismatch: " + _key);
             }
         }
 
@@ -64,7 +53,7 @@ internal partial class RarBLAKE2spStream : RarStream
             if (!disableCRCCheck && !GetCrc().SequenceEqual(readStream.CurrentCrc))
             {
                 // NOTE: we use the last FileHeader in a multipart volume to check CRC
-                throw ChecksumMismatch("file crc mismatch");
+                throw ChecksumMismatch("file crc mismatch: " + _key);
             }
         }
 

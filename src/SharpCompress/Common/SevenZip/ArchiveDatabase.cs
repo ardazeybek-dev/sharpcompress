@@ -29,6 +29,7 @@ internal partial class ArchiveDatabase
     internal List<int> _fileIndexToFolderIndexMap = new();
 
     internal IPasswordProvider PasswordProvider { get; }
+    internal long MaxParallelFolderBytes { get; set; }
 
     public ArchiveDatabase(IPasswordProvider passwordProvider) =>
         PasswordProvider = passwordProvider;
@@ -70,11 +71,19 @@ internal partial class ArchiveDatabase
         _folderStartFileIndex.Clear();
         _fileIndexToFolderIndexMap.Clear();
 
+        if (_fileIndexToFolderIndexMap.Capacity < _files.Length)
+        {
+            _fileIndexToFolderIndexMap.Capacity = _files.Length;
+        }
         var folderIndex = 0;
         var indexInFolder = 0;
+        long offset = 0;
         for (var i = 0; i < _files.Length; i++)
         {
-            ref readonly var file = ref _files[i];
+            ref var file = ref _files[i];
+            // Substream sizes are bounded by the folder's unpack size during parsing.
+            // Cache their prefix sum here so each entry open takes constant lookup time.
+            file.OffsetInFolder = offset;
 
             var emptyStream = !file.HasStream;
 
@@ -113,12 +122,14 @@ internal partial class ArchiveDatabase
                 continue;
             }
 
+            offset += file.Size;
             indexInFolder++;
 
             if (indexInFolder >= _numUnpackStreamsVector![folderIndex])
             {
                 folderIndex++;
                 indexInFolder = 0;
+                offset = 0;
             }
         }
     }
@@ -133,20 +144,6 @@ internal partial class ArchiveDatabase
     {
         var index = folder._firstPackStreamId + indexInFolder;
         return _dataStartPosition + _packStreamStartPositions[index];
-    }
-
-    internal long GetFolderFullPackSize(int folderIndex)
-    {
-        var packStreamIndex = _folders[folderIndex]._firstPackStreamId;
-        var folder = _folders[folderIndex];
-
-        long size = 0;
-        for (var i = 0; i < folder._packStreams.Count; i++)
-        {
-            size += _packSizes[packStreamIndex + i];
-        }
-
-        return size;
     }
 
     internal Stream GetFolderStream(
@@ -237,10 +234,14 @@ internal partial class ArchiveDatabase
             return false;
         }
 
-        var folderIndex = _folders.IndexOf(folder);
         var packStart = GetFolderStreamPos(folder, 0);
-        var packSize = GetFolderFullPackSize(folderIndex);
+        var packSize = _packSizes[folder._firstPackStreamId];
         var unpackSize = folder.GetUnpackSize();
+        // Parallel decoding buffers the whole folder before extraction can count output bytes.
+        if (unpackSize <= 0 || unpackSize > MaxParallelFolderBytes)
+        {
+            return false;
+        }
 
         var blocks = Lzma2ParallelDecoder.TryScanBlocks(stream, packStart, packSize, unpackSize);
         if (blocks is null || blocks.Count <= 1)
@@ -389,7 +390,7 @@ internal partial class ArchiveDatabase
     {
         _cachedFolderStreamPosition = skipSize + entrySize;
         // A folder decoder that stops early (Copy, BZip2, Deflate, zstd, PPMd) must not make
-        // the entry look complete: OpenEntryStream checks neither the size nor the CRC.
+        // the entry look complete: OpenEntryStream checks the CRC only if CheckCrc is on.
         var entryStream = new ReadOnlySubStream(folderStream, entrySize, leaveOpen: true)
         {
             ThrowOnEarlyEnd = true,

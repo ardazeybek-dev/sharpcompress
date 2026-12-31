@@ -19,6 +19,28 @@ namespace SharpCompress.Test.GZip;
 public class GZipCrcExtractionTests : TestBase
 {
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Direct_Reader_Validates_Trailer_Only_On_Full_Read(bool complete)
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var source = new MemoryStream(ReadCorruptedGZipTrailer(corruptCrc: true));
+        await using var reader = await GZipReader.OpenAsyncReader(
+            source,
+            ReaderOptions.ForExternalStream
+        );
+        Assert.True(await reader.MoveToNextEntryAsync(token));
+        await using var input = await reader.OpenEntryStreamAsync(token);
+        Assert.Equal(1, await input.ReadAsync(new byte[1], 0, 1, token));
+        if (complete)
+        {
+            await Assert.ThrowsAsync<InvalidFormatException>(() =>
+                input.CopyToAsync(Stream.Null, 8192, token)
+            );
+        }
+    }
+
+    [Theory]
     [InlineData(200_000, false, false, null)]
     [InlineData(200_000, true, false, null)]
     [InlineData(1, true, false, null)]
@@ -69,7 +91,7 @@ public class GZipCrcExtractionTests : TestBase
         {
             Assert.True(reader.MoveToNextEntry());
             Assert.Equal(0, reader.Entry.Size);
-            Assert.Equal(0, reader.Entry.Crc);
+            Assert.Null(reader.Entry.Crc);
             if (expectedError is null)
             {
                 reader.WriteEntryToFile(destination);
@@ -92,7 +114,7 @@ public class GZipCrcExtractionTests : TestBase
         {
             Assert.True(await reader.MoveToNextEntryAsync(token));
             Assert.Equal(0, reader.Entry.Size);
-            Assert.Equal(0, reader.Entry.Crc);
+            Assert.Null(reader.Entry.Crc);
             if (expectedError is null)
             {
                 await reader.WriteEntryToFileAsync(asyncDestination, cancellationToken: token);
@@ -186,15 +208,69 @@ public class GZipCrcExtractionTests : TestBase
         Assert.Throws<InvalidFormatException>(() => reader.WriteEntryToFile(destination));
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task GZipReader_Reports_Truncated_Data_When_CheckCrc_Is_False(
+        bool useAsync,
+        bool writeToFile
+    )
+    {
+        var token = TestContext.Current.CancellationToken;
+        var bytes = File.ReadAllBytes(Path.Combine(TEST_ARCHIVES_PATH, "Tar.tar.gz"));
+        using var stream = new MemoryStream(bytes, 0, bytes.Length / 2);
+        var options = ReaderOptions.ForExternalStream with { CheckCrc = false };
+        var destination = Path.Combine(SCRATCH_FILES_PATH, Guid.NewGuid().ToString());
+
+        if (useAsync)
+        {
+            await using var reader = await GZipReader.OpenAsyncReader(stream, options, token);
+            Assert.True(await reader.MoveToNextEntryAsync(token));
+            await Assert.ThrowsAsync<IncompleteArchiveException>(async () =>
+            {
+                if (writeToFile)
+                {
+                    await reader.WriteEntryToFileAsync(destination, cancellationToken: token);
+                    return;
+                }
+                await using var entry = await reader.OpenEntryStreamAsync(token);
+                await entry.CopyToAsync(Stream.Null, 81920, token);
+            });
+        }
+        else
+        {
+            using var reader = GZipReader.OpenReader(stream, options);
+            Assert.True(reader.MoveToNextEntry());
+            Assert.Throws<IncompleteArchiveException>(() =>
+            {
+                if (writeToFile)
+                {
+                    reader.WriteEntryToFile(destination);
+                    return;
+                }
+                using var entry = reader.OpenEntryStream();
+                entry.CopyTo(Stream.Null);
+            });
+        }
+    }
+
     [Fact]
     public void GZipArchive_WriteToFile_Skips_Trailer_Validation_When_CheckCrc_Is_False()
     {
         using var stream = new MemoryStream(ReadCorruptedGZipTrailer(corruptCrc: true));
-        using var archive = GZipArchive.OpenArchive(stream);
+        using var archive = GZipArchive.OpenArchive(
+            stream,
+            ReaderOptions.ForExternalStream with
+            {
+                CheckCrc = false,
+            }
+        );
         var entry = archive.Entries.Single();
         var destination = Path.Combine(SCRATCH_FILES_PATH, Guid.NewGuid().ToString());
 
-        entry.WriteToFile(destination, new ExtractionOptions { CheckCrc = false });
+        entry.WriteToFile(destination);
 
         Assert.Equal(
             new FileInfo(Path.Combine(TEST_ARCHIVES_PATH, "Tar.tar")).Length,
